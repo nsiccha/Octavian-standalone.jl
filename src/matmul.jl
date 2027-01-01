@@ -1011,6 +1011,20 @@ function sync_mul!(
   nothing
 end
 
+@noinline function _matmul_vec_empty!(
+  y::Y,
+  β::B,
+  M::Integer
+) where {Y<:AbstractVector,B}
+  iszero(M) || matmul_only_β!(y, β)
+  return y
+end
+@inline _matmul_vec_empty!(y::AbstractVector, _, ::StaticInt{0}) = y
+@inline function _matmul_vec_empty!(y::AbstractVector, β, ::StaticInt)
+  matmul_only_β!(y, β)
+  return y
+end
+
 @inline function _matmul!(
   y::AbstractVector{T},
   A::AbstractMatrix,
@@ -1024,20 +1038,17 @@ end
     return _matmul!(y, A, x, α, Zero(), nothing, MKN)
   (β isa Bool) && return _matmul!(y, A, x, α, One(), nothing, MKN)
   M, K, _ = MKN === nothing ? matmul_sizes(y, A, x) : MKN
-  if iszero(M)
-    return y
-  elseif iszero(K)
-    matmul_only_β!(y, β)
-    return y
-  end
-  @tturbo for m ∈ indices((A, y), 1)
-    yₘ = zero(T)
-    for n ∈ indices((A, x), (2, 1))
-      yₘ += A[m, n] * x[n]
+  if !iszero(M) && !iszero(K)
+    @tturbo for m ∈ indices((A, y), 1)
+      yₘ = zero(T)
+      for n ∈ indices((A, x), (2, 1))
+        yₘ += A[m, n] * x[n]
+      end
+      y[m] = α * yₘ + β * y[m]
     end
-    y[m] = α * yₘ + β * y[m]
+    return y
   end
-  return y
+  return _matmul_vec_empty!(y, β, M)
 end
 @inline function _matmul_serial!(
   y::AbstractVector{T},
@@ -1050,18 +1061,15 @@ end
   ((β ≢ Zero()) && iszero(β)) && return _matmul_serial!(y, A, x, α, Zero(), MKN)
   (β isa Bool) && return _matmul_serial!(y, A, x, α, One(), MKN)
   M, K, _ = MKN === nothing ? matmul_sizes(y, A, x) : MKN
-  if iszero(M)
-    return y
-  elseif iszero(K)
-    matmul_only_β!(y, β)
-    return y
-  end
-  @turbo for m ∈ indices((A, y), 1)
-    yₘ = zero(T)
-    for n ∈ indices((A, x), (2, 1))
-      yₘ += A[m, n] * x[n]
+  if !iszero(M) && !iszero(K)
+    @turbo for m ∈ indices((A, y), 1)
+      yₘ = zero(T)
+      for n ∈ indices((A, x), (2, 1))
+        yₘ += A[m, n] * x[n]
+      end
+      y[m] = α * yₘ + β * y[m]
     end
-    y[m] = α * yₘ + β * y[m]
+    return y
   end
-  return y
+  return _matmul_vec_empty!(y, β, M)
 end
