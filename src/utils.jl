@@ -4,6 +4,8 @@
 @inline _select(_, ::StaticInt{M}) where {M} = StaticInt{M}()
 @inline _select(x, _) = x
 
+@noinline _throw_size_mismatch() = throw(AssertionError("Size mismatch."))
+
 """
 Checks sizes for compatibility, and preserves the static size information if
 given a mix of static and dynamic sizes.
@@ -12,8 +14,20 @@ given a mix of static and dynamic sizes.
   MC, NC = static_size(C)
   MA, KA = static_size(A)
   KB, NB = static_size(B)
-  @assert ((MC == MA) & (KA == KB) & (NC == NB)) "Size mismatch."
+  ((MC == MA) & (KA == KB) & (NC == NB)) || _throw_size_mismatch()
   (_select(MA, MC), _select(KA, KB), _select(NB, NC))
+end
+
+@inline function matmul_sizes(
+  y::AbstractVector,
+  A::AbstractMatrix,
+  x::AbstractVector
+)
+  My, = static_size(y)
+  MA, KA = static_size(A)
+  Kx, = static_size(x)
+  ((My == MA) & (KA == Kx)) || _throw_size_mismatch()
+  (_select(MA, My), _select(KA, Kx), One())
 end
 
 unsafe_copyto_turbo!(pB, pA, M, N) = LoopVectorization.@turbo for n ∈

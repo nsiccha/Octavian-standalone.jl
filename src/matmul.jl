@@ -157,10 +157,11 @@ end
   M, KA = static_size(A)
   KB, N = static_size(B)
   @assert KA == KB "Size mismatch."
+  K = _select(KA, KB)
   if M === StaticInt(1)
-    transpose(Vector{promote_type(TA, TB)}(undef, N)), (M, KA, N)
+    transpose(Vector{promote_type(TA, TB)}(undef, Int(N))), (M, K, N)
   else
-    Matrix{promote_type(TA, TB)}(undef, M, N), (M, KA, N)
+    Matrix{promote_type(TA, TB)}(undef, Int(M), Int(N)), (M, K, N)
   end
 end
 @inline function alloc_matmul_product(
@@ -169,9 +170,9 @@ end
 ) where {TA,TB}
   # TODO: if `M` and `N` are statically sized, shouldn't return a `Matrix`.
   M, KA = static_size(A)
-  KB = length(B)
+  KB, = static_size(B)
   @assert KA == KB "Size mismatch."
-  Vector{promote_type(TA, TB)}(undef, M), (M, KA, One())
+  Vector{promote_type(TA, TB)}(undef, Int(M)), (M, _select(KA, KB), One())
 end
 
 @inline function matmul_serial(A::AbstractMatrix, B::AbstractVecOrMat)
@@ -349,13 +350,18 @@ Otherwise, based on the array's size, whether they are transposed, and whether t
   end
 end # function
 
-function matmul_only_β!(C::AbstractMatrix{T}, ::StaticInt{0}) where {T}
+@noinline function matmul_only_β!(
+  C::AbstractVecOrMat{T},
+  ::StaticInt{0}
+) where {T}
   @turbo for i in eachindex(C)
     C[i] = zero(T)
   end
 end
 
-matmul_only_β!(C::AbstractMatrix, β) = @turbo for i in eachindex(C)
+@inline matmul_only_β!(::AbstractVecOrMat, ::StaticInt{1}) = nothing
+
+@noinline matmul_only_β!(C::AbstractVecOrMat, β) = @turbo for i in eachindex(C)
   C[i] = β * C[i]
 end
 
@@ -1005,15 +1011,25 @@ function sync_mul!(
   nothing
 end
 
-function _matmul!(
+@inline function _matmul!(
   y::AbstractVector{T},
   A::AbstractMatrix,
   x::AbstractVector,
   α,
   β,
   _,
-  __
+  MKN
 ) where {T}
+  ((β ≢ Zero()) && iszero(β)) &&
+    return _matmul!(y, A, x, α, Zero(), nothing, MKN)
+  (β isa Bool) && return _matmul!(y, A, x, α, One(), nothing, MKN)
+  M, K, _ = MKN === nothing ? matmul_sizes(y, A, x) : MKN
+  if iszero(M)
+    return y
+  elseif iszero(K)
+    matmul_only_β!(y, β)
+    return y
+  end
   @tturbo for m ∈ indices((A, y), 1)
     yₘ = zero(T)
     for n ∈ indices((A, x), (2, 1))
@@ -1023,14 +1039,23 @@ function _matmul!(
   end
   return y
 end
-function _matmul_serial!(
+@inline function _matmul_serial!(
   y::AbstractVector{T},
   A::AbstractMatrix,
   x::AbstractVector,
   α,
   β,
-  _
+  MKN
 ) where {T}
+  ((β ≢ Zero()) && iszero(β)) && return _matmul_serial!(y, A, x, α, Zero(), MKN)
+  (β isa Bool) && return _matmul_serial!(y, A, x, α, One(), MKN)
+  M, K, _ = MKN === nothing ? matmul_sizes(y, A, x) : MKN
+  if iszero(M)
+    return y
+  elseif iszero(K)
+    matmul_only_β!(y, β)
+    return y
+  end
   @turbo for m ∈ indices((A, y), 1)
     yₘ = zero(T)
     for n ∈ indices((A, x), (2, 1))

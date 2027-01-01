@@ -21,5 +21,26 @@
       rand(5, 4),
       rand(4, 2)
     )
+    @test Octavian.matmul_sizes(rand(3), rand(3, 4), rand(4)) ===
+          (3, 4, Octavian.StaticInt(1))
+    @test Octavian.matmul_sizes(rand(0), rand(0, 5), rand(5)) ===
+          (0, 5, Octavian.StaticInt(1))
+    @test Octavian.matmul_sizes(rand(5), rand(5, 0), rand(0)) ===
+          (5, 0, Octavian.StaticInt(1))
+    @test_throws AssertionError Octavian.matmul_sizes(
+      rand(3),
+      rand(3, 4),
+      rand(5)
+    )
+    @test_throws AssertionError Octavian.matmul_sizes(
+      rand(2),
+      rand(3, 4),
+      rand(4)
+    )
+    @test_throws AssertionError Octavian.matmul_sizes(
+      rand(0),
+      rand(0, 5),
+      rand(3)
+    )
   end
 end
